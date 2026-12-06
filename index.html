@@ -178,6 +178,7 @@ class AI {
     this.converge = opts.converge || 0;
     this.capMinDepth = opts.capMinDepth || 8;
     this.capStable = opts.capStable || 3;
+    this.nodeCap = opts.nodeCap || 0;   // 节点上限兜底(0=不限)，极端久等时提前返回当前最佳招
     this.tt = new Map(); this.nodes = 0; this.deadline = 0;
     // 搜索启发式：杀手着法(每层2个) + 历史启发(按颜色×落子)。仅影响走法顺序，不改变搜索结果
     this.killers = new Int32Array(256);      // 存 b*9+c+1，0=空，每层两个槽
@@ -214,7 +215,8 @@ class AI {
         if (onProgress) onProgress(depth, this.nodes);
       }
       if (Math.abs(bestScore) > WIN_SCORE / 2) break;   // 已算到必胜/必败
-      if (Date.now() >= this.deadline) break;            // 兜底上限
+      if (Date.now() >= this.deadline) break;            // 兜底时间上限
+      if (this.nodeCap && this.nodes >= this.nodeCap) break;  // 节点上限兜底
       if (this.converge && depth >= this.capMinDepth && stableCount >= this.capStable) break;  // 收敛早停
     }
     return { move: bestMove, depth: reached, nodes: this.nodes };
@@ -276,7 +278,8 @@ class AI {
       }
     }
     const flag = best <= alpha0 ? 2 : (best >= beta ? 1 : 0);
-    this.tt.set(key, [depth, best, flag, bestMove]);
+    const old = this.tt.get(key);
+    if (!old || depth >= old[0]) this.tt.set(key, [depth, best, flag, bestMove]);  // 按深度择新，避免浅层覆盖深层
     if (this.tt.size > 400000) {
       this.tt.clear();
       for (let i=0;i<this.history.length;i++) this.history[i] = (this.history[i] / 4) | 0;  // 老化，防溢出并偏向近期
@@ -412,8 +415,8 @@ const DIFF = {
   'EZ': { time: 0.3,  blunder: 0.6,  greedy: true },                                     // 纯新手：60% 随机 + 40% 贪心，完全不搜索
   'HD': { time: 1.0,  blunder: 0.25, greedyChance: 0.35, depthRange: [3, 6], greedy: false }, // 略高于正常玩家：25% 失误 + 少量贪心 + 约半数浅算3~6
   'IN': { time: 3.0,  blunder: 0.05, depthRange: [5, 12], greedy: false },               // 稳定深算 5~12，几乎不失误
-  'AT': { time: 12,   maxDepth: 40,  blunder: 0, greedy: false },                        // 大师：不限档深靠长考(12s)深算
-  'SP': { time: 45,   maxDepth: 60,  blunder: 0, greedy: false, strongEval: true, converge: 1 },  // 最强：强化评估+深算+TT；收敛即返回，45s 仅兜底上限
+  'AT': { time: 12,   maxDepth: 40,  blunder: 0, greedy: false, converge: 1 },            // 大师：深算+收敛早停，通常几秒内回，12s 仅兜底
+  'SP': { time: 20,   maxDepth: 60,  blunder: 0, greedy: false, strongEval: true, converge: 1, nodeCap: 3000000 },  // 最强：强化评估+深算+TT；收敛或300万节点即返回，20s 仅兜底
 };
 
 const DIFF_META = {
@@ -443,6 +446,7 @@ for (let b = 0; b < 9; b++) {
 
 /* ========== 渲染 ========== */
 function render() {
+  if (flashTimer) { clearTimeout(flashTimer); flashTimer = null; }  // 局面已变，取消待恢复的 flash，避免覆盖新状态
   const canPlay = g.winner === 0 && !aiThinking && g.turn === human;
   const legal = canPlay ? g.legalMoves() : [];
   const legalSet = new Set(legal.map(([b,c]) => b*9+c));
@@ -561,7 +565,7 @@ function startAI() {
   const state = g.toObj();
   const cfg = DIFF[curDiff] || DIFF['HD'];
   const timeLimit = cfg.time;
-  const opts = { maxDepth: cfg.maxDepth, depthRange: cfg.depthRange, blunder: cfg.blunder || 0, greedy: !!cfg.greedy, greedyChance: cfg.greedyChance || 0, strongEval: !!cfg.strongEval, converge: cfg.converge || 0, capMinDepth: cfg.capMinDepth || 8, capStable: cfg.capStable || 3 };
+  const opts = { maxDepth: cfg.maxDepth, depthRange: cfg.depthRange, blunder: cfg.blunder || 0, greedy: !!cfg.greedy, greedyChance: cfg.greedyChance || 0, strongEval: !!cfg.strongEval, converge: cfg.converge || 0, capMinDepth: cfg.capMinDepth || 8, capStable: cfg.capStable || 3, nodeCap: cfg.nodeCap || 0 };
 
   // 优先 Worker；file:// 下若创建失败则回退主线程
   try {
@@ -586,7 +590,8 @@ function startAI() {
         finishAI(token, msg.move, msg.depth, msg.nodes);
       }
     };
-    aiWorker.onerror = () => {
+    aiWorker.onerror = (e) => {
+      if (e && e.preventDefault) e.preventDefault();   // 抑制 blob Worker 在 file:// 下的未捕获错误噪音，直接回退主线程
       if (token !== aiToken) return;
       disposeWorker();
       fallbackMainThread(token, state, timeLimit, opts);
@@ -618,7 +623,7 @@ function finishAI(token, move, depth, nodes) {
   // 兜底：若走法非法，取第一个合法走法，避免死锁
   const legal = g.legalMoves();
   if (!legal.some(m => m[0]===move[0] && m[1]===move[1])) {
-    if (!legal.length) { render(); updateStatus(); return; }
+    if (!legal.length) { g.winner = 3; render(); updateStatus(); return; }  // 无合法走法：判和，避免死锁
     move = legal[0];
   }
   lastAiInfo = depth > 0 ? `深度 ${depth} / ${nodes.toLocaleString()} 节点` : '开局';
