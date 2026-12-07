@@ -8,12 +8,8 @@ AI 不是在井字棋上套个随机数：它带 alpha-beta 搜索、置换表�
 
 ## 快速开始
 
-```bash
-# 方式一：直接双击 index.html（最省事）
-# 方式二：用本地服务器打开（能发挥 AI 完整强度，推荐）
-python -m http.server 8000
-# 然后浏览器访问 http://localhost:8000
-```
+#方式一：直接运行index.html
+#方式二：点击Pages链接https://nyehtrogen.github.io/Ultimate-Tic-Tac-Toe
 
 > **为什么推荐方式二？** 浏览器安全策略不允许 `file://` 页面创建 Blob Worker，此时 AI 会退回主线程分片搜索（每片 220ms、总时长上限 3s），强度略低于服务器模式。页面底部会给出提示。
 
