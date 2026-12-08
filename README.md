@@ -10,9 +10,7 @@
 
 ```bash
 # 方式一：直接双击 index.html（最省事）
-# 方式二：用本地服务器打开（能发挥 AI 完整强度，推荐）
-python -m http.server 8000
-# 然后浏览器访问 http://localhost:8000
+# 方式二：打开Pages链接：https://nyehtrogen.github.io/Ultimate-Tic-Tac-Toe/
 ```
 
 > **为什么推荐方式二？** 浏览器安全策略不允许 `file://` 页面创建 Blob Worker，此时 AI 会退回主线程分片搜索（每片 220ms、总时长上限 3s），强度略低于服务器模式。
